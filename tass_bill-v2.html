@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tass Bakery — Bill Generator</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, Arial, sans-serif;
+      max-width: 640px;
+      margin: 20px auto;
+      padding: 0 14px 40px;
+      background: #f8f9fa;
+      color: #1f2937;
+    }
+    .card {
+      background: #fff;
+      border-radius: 10px;
+      padding: 18px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+    }
+    h2 { margin: 0 0 16px; font-size: 20px; }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .full { grid-column: 1 / -1; }
+    label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 4px;
+      color: #374151;
+    }
+    input {
+      width: 100%;
+      padding: 10px;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      font-size: 15px;
+      box-sizing: border-box;
+    }
+    .item-box {
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      padding: 12px;
+      margin-bottom: 10px;
+      background: #fafafa;
+    }
+    .item-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .row-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 8px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    button {
+      border: none;
+      border-radius: 8px;
+      padding: 12px 16px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-add {
+      width: 100%;
+      background: #e0ecff;
+      color: #1d4ed8;
+      margin-bottom: 14px;
+    }
+    .btn-del {
+      background: #fee2e2;
+      color: #b91c1c;
+      padding: 6px 10px;
+      font-size: 13px;
+    }
+    .btn-pdf {
+      width: 100%;
+      background: #15803d;
+      color: #fff;
+      font-size: 16px;
+      margin-top: 10px;
+    }
+    .net-box {
+      text-align: right;
+      font-size: 20px;
+      font-weight: 700;
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Tass Bakery — Bill of Supply</h2>
+
+    <div class="grid">
+      <div class="full">
+        <label>Customer / Party Name</label>
+        <input type="text" id="partyName" value="Cash Sale">
+      </div>
+      <div>
+        <label>Date</label>
+        <input type="text" id="billDate">
+      </div>
+      <div>
+        <label>Invoice No.</label>
+        <input type="text" id="invNo" value="25319">
+      </div>
+    </div>
+
+    <div id="itemsContainer"></div>
+
+    <button type="button" class="btn-add" onclick="addItem()">+ Add Item</button>
+
+    <div class="net-box">Net Amount: ₹<span id="netDisplay">0</span>/-</div>
+
+    <button type="button" class="btn-pdf" onclick="generatePDF()">Download PDF Bill</button>
+  </div>
+
+  <script>
+    const now = new Date();
+    const dd = String(now.getDate()).padStart(2, "0");
+    const mm = String(now.getMonth() + 1).padStart(2, "0");
+    const yyyy = now.getFullYear();
+    document.getElementById("billDate").value = `${dd}/${mm}/${yyyy}`;
+
+    const lastInv = localStorage.getItem("tass_inv_no");
+    if (lastInv && !isNaN(lastInv)) {
+      document.getElementById("invNo").value = parseInt(lastInv, 10) + 1;
+    }
+
+    function addItem(name = "", rate = "", nos = "1") {
+      const container = document.getElementById("itemsContainer");
+      const div = document.createElement("div");
+      div.className = "item-box";
+      div.innerHTML = `
+        <div>
+          <label>Item Name</label>
+          <input type="text" class="item-name" value="${name}" placeholder="e.g. Milky Choco Fantacy Cake or Delivery Charge">
+        </div>
+        <div class="item-row">
+          <div>
+            <label>Rate (₹)</label>
+            <input type="number" step="0.01" class="item-rate" value="${rate}" oninput="recalc()">
+          </div>
+          <div>
+            <label>Nos (optional)</label>
+            <input type="number" step="1" class="item-nos" value="${nos}" oninput="recalc()">
+          </div>
+          <div>
+            <label>Amount</label>
+            <input type="text" class="item-amt" value="0" readonly>
+          </div>
+        </div>
+        <div class="row-footer">
+          <span></span>
+          <button type="button" class="btn-del" onclick="removeItem(this)">Remove</button>
+        </div>
+      `;
+      container.appendChild(div);
+      recalc();
+    }
+
+    function removeItem(btn) {
+      const container = document.getElementById("itemsContainer");
+      if (container.children.length > 1) {
+        btn.closest(".item-box").remove();
+        recalc();
+      }
+    }
+
+    function fmtNum(val) {
+      return Number.isInteger(val) ? String(val) : val.toFixed(2);
+    }
+
+    function recalc() {
+      let net = 0;
+      document.querySelectorAll(".item-box").forEach(box => {
+        const rate = parseFloat(box.querySelector(".item-rate").value) || 0;
+        const nosRaw = box.querySelector(".item-nos").value.trim();
+        const qty = nosRaw === "" ? 1 : (parseFloat(nosRaw) || 0);
+        const amt = rate * qty;
+        box.querySelector(".item-amt").value = fmtNum(amt);
+        net += amt;
+      });
+      document.getElementById("netDisplay").textContent = fmtNum(net);
+    }
+
+    function generatePDF() {
+      const { jsPDF } = window.jspdf;
+      // Exact original page dimensions: 420 x 595.5 pt (A5 Portrait)
+      const doc = new jsPDF({
+        orientation: "portrait",
+        unit: "pt",
+        format: [420, 595.5]
+      });
+
+      const party = document.getElementById("partyName").value.trim() || "Cash Sale";
+      const date = document.getElementById("billDate").value.trim();
+      const invNo = document.getElementById("invNo").value.trim();
+
+      const items = [];
+      let netAmount = 0;
+      let si = 1;
+
+      document.querySelectorAll(".item-box").forEach(box => {
+        const item = box.querySelector(".item-name").value.trim();
+        const rate = parseFloat(box.querySelector(".item-rate").value) || 0;
+        const nosRaw = box.querySelector(".item-nos").value.trim();
+        const qty = nosRaw === "" ? 1 : (parseFloat(nosRaw) || 0);
+        if (!item) return;
+
+        const amount = rate * qty;
+        netAmount += amount;
+        items.push({
+          si: String(si++),
+          item: item,
+          rate: fmtNum(rate),
+          nos: nosRaw,
+          amount: fmtNum(amount)
+        });
+      });
+
+      // Header (Exact coordinates & font sizes from original PDF)
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(12);
+      doc.text("TASS BAKERY", 210, 48, { align: "center" });
+      doc.text("OPP RANI HOSPITAL, KANJIRAPALLY", 210, 62.5, { align: "center" });
+      doc.text("GSTIN: 32AJMPT7870Q1Z5", 210, 77, { align: "center" });
+      doc.text("Ph: 7025291801", 210, 91.8, { align: "center" });
+      doc.text("fssai: 11325005000241", 210, 106.5, { align: "center" });
+
+      // Subheading
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(11);
+      doc.text("Bill of Supply", 210, 134.5, { align: "center" });
+
+      // Metadata (Left-aligned stack matching original positions)
+      doc.text(`Inv.No:  ${invNo}`, 36.5, 148);
+      doc.text(`Date:     ${date}`, 36.3, 161.5);
+      doc.text(`PARTY: ${party}`, 36.3, 188.5);
+
+      // Fixed-size Table (Exact original box geometry: x=36.5 to 383.7, y=204.5 to 375.4)
+      const tableX = 36.5;
+      const tableTop = 204.5;
+      const headerBottom = 222.35;
+      const tableBottom = 375.4;
+      const colXs = [36.5, 84.05, 212.13, 261.65, 317.45, 383.7];
+
+      doc.setDrawColor(0, 0, 0);
+      doc.setLineWidth(0.5);
+
+      // Horizontal borders (top, header bottom, table bottom)
+      doc.line(tableX, tableTop, colXs[5], tableTop);
+      doc.line(tableX, headerBottom, colXs[5], headerBottom);
+      doc.line(tableX, tableBottom, colXs[5], tableBottom);
+
+      // Vertical borders (continuous full-height columns matching original)
+      colXs.forEach(x => {
+        doc.line(x, tableTop, x, tableBottom);
+      });
+
+      // Table Headers (Bold 13.5pt)
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(13.5);
+      doc.text("Sl No", 60.2, 217.5, { align: "center" });
+      doc.text("Item", 148.0, 217.5, { align: "center" });
+      doc.text("Rate", 236.8, 217.5, { align: "center" });
+      doc.text("Nos", 289.5, 217.5, { align: "center" });
+      doc.text("Amount", 350.5, 217.5, { align: "center" });
+
+      // Table Rows (Regular 11pt, exact x-offsets and row spacing)
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(11);
+      let rowY = 245.5;
+      const rowStep = 25.2;
+
+      items.forEach(row => {
+        if (rowY > tableBottom - 6) return;
+        doc.text(row.si, 41.8, rowY);
+        const itemLines = doc.splitTextToSize(row.item, 120);
+        doc.text(itemLines[0], 89.0, rowY);
+        doc.text(row.rate, 218.5, rowY);
+        if (row.nos !== "") {
+          doc.text(row.nos, 273.7, rowY);
+        }
+        doc.text(row.amount, 323.2, rowY);
+        rowY += rowStep;
+      });
+
+      // Divider Line 1 above Net Amount
+      doc.setLineWidth(0.74);
+      doc.line(36.9, 383.2, 383.1, 383.2);
+
+      // Net Amount (Bold 13.5pt)
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(13.5);
+      doc.text(`Net Amount: ${fmtNum(netAmount)}/-`, 381.8, 401.5, { align: "right" });
+
+      // Divider Line 2 below Net Amount
+      doc.line(36.2, 413.45, 382.4, 413.45);
+
+      // Bank Details (Left, Regular 11pt)
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(11);
+      doc.text("Account Name : Tass Bakery", 36.3, 429.2);
+      doc.text("Account No : 13970200016359", 36.3, 442.7);
+      doc.text("IFSC : FDRL0001397", 36.3, 456.2);
+      doc.text("Bank: The Federal Bank Limited.", 36.3, 469.7);
+      doc.text("Branch: Mundakayam", 36.3, 483.2);
+
+      // Signatory (Right, Regular 11pt)
+      doc.text("For Tass Bakery", 288.9, 469.7);
+      doc.text("Saji Thomas", 291.4, 483.2);
+
+      // Footer (Centered, Regular 11pt)
+      doc.text("***Thankyou & Visit Again***", 210, 510.2, { align: "center" });
+
+      if (!isNaN(invNo) && invNo !== "") {
+        localStorage.setItem("tass_inv_no", invNo);
+      }
+
+      doc.save(`Bill_${invNo || "Supply"}.pdf`);
+    }
+
+    addItem();
+  </script>
+</body>
+</html>
